@@ -342,6 +342,21 @@ export default function Round({
     revealExampleName === REVEAL_STATE.PASSED ||
     revealExampleName === REVEAL_STATE.FINISHED;
 
+  // Who to colour red and green once the round is over. This follows the same
+  // rule as onRoundFinish (more time left wins) rather than whose turn it is:
+  // when a category runs out of pictures the turn says nothing about who won.
+  const loser = !isFinished
+    ? undefined
+    : challengerTimeLeft > defenderTimeLeft
+      ? "defender"
+      : "challenger";
+  const isRed = (who: "challenger" | "defender") =>
+    isFinished
+      ? loser === who
+      : currentTurn === who && revealExampleName === REVEAL_STATE.PASSED;
+  const isGreen = (who: "challenger" | "defender") =>
+    isFinished && loser !== who;
+
   // A saved game can name a community category this browser no longer holds.
   // Say so rather than showing an empty white board for 45 seconds -- but only
   // once the store has actually been read, or the server (which has no
@@ -399,9 +414,9 @@ export default function Round({
               className={classNames(
                 "bg-blue-500 outline outline-4 outline-yellow-500 px-6 py-3 transform skew-x-[15deg] flex items-center justify-center min-w-[120px] min-h-[60px] rounded",
                 {
-                  "bg-red-500": currentTurn === "challenger" && isBad,
+                  "bg-red-500": isRed("challenger"),
                   "bg-gray-500": currentTurn !== "challenger" && !isFinished,
-                  "bg-green-500": currentTurn !== "challenger" && isFinished,
+                  "bg-green-500": isGreen("challenger"),
                 }
               )}
             >
@@ -413,9 +428,9 @@ export default function Round({
               className={classNames(
                 "bg-blue-500 outline outline-4 outline-yellow-500 px-6 py-3 transform skew-x-[-15deg] flex items-center justify-center min-w-[120px] min-h-[60px] rounded",
                 {
-                  "bg-red-500": currentTurn === "defender" && isBad,
+                  "bg-red-500": isRed("defender"),
                   "bg-gray-500": currentTurn !== "defender" && !isFinished,
-                  "bg-green-500": currentTurn !== "defender" && isFinished,
+                  "bg-green-500": isGreen("defender"),
                 }
               )}
             >
@@ -431,8 +446,8 @@ export default function Round({
                 {
                   "outline outline-4 outline-yellow-500":
                     currentTurn === "challenger",
-                  "bg-green-500": currentTurn !== "challenger" && isFinished,
-                  "bg-red-500": currentTurn === "challenger" && isBad,
+                  "bg-green-500": isGreen("challenger"),
+                  "bg-red-500": isRed("challenger"),
                   "bg-gray-500": currentTurn !== "challenger" && !isFinished,
                 }
               )}
@@ -461,8 +476,8 @@ export default function Round({
                 {
                   "outline outline-4 outline-yellow-500":
                     currentTurn === "defender",
-                  "bg-green-500": currentTurn !== "defender" && isFinished,
-                  "bg-red-500": currentTurn === "defender" && isBad,
+                  "bg-green-500": isGreen("defender"),
+                  "bg-red-500": isRed("defender"),
                   "bg-gray-500": currentTurn !== "defender" && !isFinished,
                 }
               )}

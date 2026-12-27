@@ -22,7 +22,10 @@ export default function CategoriesPage() {
   // Filter categories based on search query
   const filteredCategories = Object.keys(CATEGORY_METADATA).filter(
     (category) =>
-      category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      // Match the display name (what is shown) as well as the internal key.
+      CATEGORY_METADATA[category as Category].name
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase()) ||
       category.toLowerCase().includes(searchQuery.toLowerCase())
   ) as Category[];
 
@@ -45,7 +48,7 @@ export default function CategoriesPage() {
               className="text-4xl font-bold glow-text"
               style={{ color: "#00d4ff" }}
             >
-              {selectedCategory}
+              {categoryData.name}
             </h2>
             <FloorButton
               variant="rectangular"
@@ -191,7 +194,7 @@ export default function CategoriesPage() {
                     });
                   }}
                 >
-                  <span className="text-center">{category}</span>
+                  <span className="text-center">{categoryData.name}</span>
                   <span
                     className="text-xs font-normal"
                     style={{ color: "#00d4ff" }}
