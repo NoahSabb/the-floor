@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CategoryId, FloorData, GameDetails } from "../data";
 import {
   categoryDisplayName,
@@ -23,7 +23,20 @@ export enum PROJECTOR_MESSAGE_TYPE {
   FINISH_ROUND = "FINISH_ROUND",
   PASS_ROUND = "PASS_ROUND",
   REVEAL_ROUND = "REVEAL_ROUND",
+  /** Asks a round in progress to re-announce itself (presenter was reloaded). */
+  SYNC_ROUND = "SYNC_ROUND",
 }
+
+/**
+ * Read saved state after mount rather than during the first render: the
+ * server has no localStorage, so reading it up front renders a different page
+ * than the server sent and React throws a hydration error.
+ */
+const READ_AFTER_MOUNT = { initializeWithValue: false } as const;
+
+/** Players are identified by name everywhere, so names are compared loosely. */
+const sameName = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export enum PRESENTER_MESSAGE_TYPE {
   SET_CURRENT_ROUND_EXAMPLE = "SET_CURRENT_ROUND_EXAMPLE",
@@ -51,7 +64,20 @@ export default function PresenterPage({
   );
   const [liveGameDetails, setLiveGameDetails] = useLocalStorage<
     GameDetails | undefined
-  >("the-floor-data", undefined);
+  >("the-floor-data", undefined, READ_AFTER_MOUNT);
+  // The projector owns these two, but the presenter has to be able to clear
+  // them itself: if the projector window is closed when a game ends, nobody is
+  // listening for RESTART and the next game would open on the old round.
+  const [, setSavedRound] = useLocalStorage<unknown>(
+    "the-floor-round",
+    undefined,
+    READ_AFTER_MOUNT
+  );
+  const [, setSavedSelectedPiece] = useLocalStorage<unknown>(
+    "the-floor-selected-floor-piece",
+    undefined,
+    READ_AFTER_MOUNT
+  );
   const [hasResumedLiveGame, setHasResumedLiveGame] = useState(false);
 
   // Game setup state
@@ -106,7 +132,29 @@ export default function PresenterPage({
     return resolveCategory(roundDetails.category, communityCategories)?.examples ?? [];
   }, [roundDetails?.category, debugExamples, communityCategories]);
 
-  const channel = new BroadcastChannel("the-floor-projector");
+  // One send-only channel, opened on first use and closed on unmount. It used
+  // to be constructed during render, leaking a new channel every render.
+  const projectorChannelRef = useRef<BroadcastChannel | null>(null);
+  const postToProjector = useCallback((message: Record<string, unknown>) => {
+    if (!projectorChannelRef.current) {
+      projectorChannelRef.current = new BroadcastChannel("the-floor-projector");
+    }
+    projectorChannelRef.current.postMessage(message);
+  }, []);
+
+  useEffect(
+    () => () => {
+      projectorChannelRef.current?.close();
+      projectorChannelRef.current = null;
+    },
+    []
+  );
+
+  /** Forget the round and selected tile of whatever game came before. */
+  const clearSavedRoundState = () => {
+    setSavedRound(undefined);
+    setSavedSelectedPiece(undefined);
+  };
 
   const openProjector = () => {
     const newWindow = window.open("/projector", "projector", "fullscreen=yes");
@@ -122,7 +170,9 @@ export default function PresenterPage({
   const triggerStartDemoRound = () => {
     const newWindow = window.open(
       `/demo?category=${encodeURIComponent(demoDetails?.category ?? "")}`,
-      "debug",
+      // Same window name as the projector, so the two can never be open (and
+      // answering the presenter) at the same time.
+      "projector",
       "fullscreen=yes"
     );
 
@@ -137,38 +187,39 @@ export default function PresenterPage({
     }
   };
 
-  const triggerRandomizer = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.RANDOMIZER });
-  };
+  const triggerRandomizer = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.RANDOMIZER });
+  }, [postToProjector]);
 
-  const triggerGoBackToFloor = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR });
-  };
+  const triggerGoBackToFloor = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.GO_BACK_TO_FLOOR });
+  }, [postToProjector]);
 
-  const triggerStartRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.START_ROUND });
-  };
+  const triggerStartRound = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.START_ROUND });
+  }, [postToProjector]);
 
   const triggerFinishRound = (forceWin?: "challenger" | "defender") => {
-    channel.postMessage({
+    postToProjector({
       type: PROJECTOR_MESSAGE_TYPE.FINISH_ROUND,
       forceWin,
     });
 
     setRoundDetails(undefined);
+    setDebugExamples(undefined);
   };
 
-  const triggerPassRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.PASS_ROUND });
-  };
+  const triggerPassRound = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.PASS_ROUND });
+  }, [postToProjector]);
 
-  const triggerRevealRound = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND });
-  };
+  const triggerRevealRound = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND });
+  }, [postToProjector]);
 
-  const triggerRestart = () => {
-    channel.postMessage({ type: PROJECTOR_MESSAGE_TYPE.RESTART });
-  };
+  const triggerRestart = useCallback(() => {
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.RESTART });
+  }, [postToProjector]);
 
   useEffect(() => {
     const channel = new BroadcastChannel("the-floor-presenter");
@@ -183,9 +234,17 @@ export default function PresenterPage({
             roundState: event.data.state,
             example: event.data.example,
           });
+          // Preview exactly what the projector is showing, including its
+          // order when the round is shuffled.
+          setDebugExamples(
+            Array.isArray(event.data.debugExamples)
+              ? event.data.debugExamples
+              : undefined
+          );
           break;
         case PRESENTER_MESSAGE_TYPE.END_ROUND:
           setRoundDetails(undefined);
+          setDebugExamples(undefined);
           break;
         default:
           console.warn("Unknown message type", event.data.type);
@@ -193,10 +252,14 @@ export default function PresenterPage({
       }
     });
 
+    // If this page was reloaded in the middle of a duel, ask the projector to
+    // say where the round is so the round controls come back.
+    postToProjector({ type: PROJECTOR_MESSAGE_TYPE.SYNC_ROUND });
+
     return () => {
       channel.close();
     };
-  }, []);
+  }, [postToProjector]);
 
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
@@ -236,7 +299,7 @@ export default function PresenterPage({
     return () => {
       window.removeEventListener("keydown", handleKeyPress);
     };
-  }, [roundDetails]);
+  }, [roundDetails, triggerPassRound, triggerRevealRound]);
 
   // GAME SETUP
   if (gameDetails) {
@@ -271,6 +334,13 @@ export default function PresenterPage({
         return;
       }
 
+      // The floor tells players apart by name, so two with the same name
+      // would be treated as one person.
+      if (gameDetails.data.some((p) => sameName(p.person, newPlayerName))) {
+        alert("There is already a player with this name!");
+        return;
+      }
+
       const newPlayer: FloorData = {
         person: newPlayerName.trim(),
         category: newPlayerCategory,
@@ -296,6 +366,15 @@ export default function PresenterPage({
         usedCategories.has(editPlayerCategory)
       ) {
         alert("This category is already assigned to another player!");
+        return;
+      }
+
+      if (
+        gameDetails.data.some(
+          (p, i) => i !== index && sameName(p.person, editPlayerName)
+        )
+      ) {
+        alert("There is already a player with this name!");
         return;
       }
 
@@ -527,15 +606,18 @@ export default function PresenterPage({
               variant="rectangular"
               className="font-bold text-lg w-full sm:w-auto"
               onClick={() => {
-                if (gameDetails.data.length === 0) {
-                  alert("Please add at least one player to start the game!");
+                if (gameDetails.data.length < 2) {
+                  alert("Please add at least two players to start the game!");
                   return;
                 }
+                clearSavedRoundState();
                 setLiveGameDetails(gameDetails);
                 setGameDetails(undefined);
+                // This game was just created here -- nothing to resume.
+                setHasResumedLiveGame(true);
                 openProjector();
               }}
-              disabled={gameDetails.data.length === 0}
+              disabled={gameDetails.data.length < 2}
             >
               Start Game
             </FloorButton>
@@ -738,7 +820,11 @@ export default function PresenterPage({
   }
 
   if (liveGameDetails && !hasResumedLiveGame) {
-    const players = liveGameDetails.data;
+    // A player who has won duels owns several tiles; list each person once.
+    const players = liveGameDetails.data.filter(
+      (piece, index, all) =>
+        all.findIndex((other) => other.person === piece.person) === index
+    );
     return (
       <FloorPageLayout>
         <div className="p-8 md:p-20 flex flex-col gap-6 max-w-3xl mx-auto">
@@ -777,6 +863,7 @@ export default function PresenterPage({
               className="font-semibold"
               onClick={() => {
                 triggerRestart();
+                clearSavedRoundState();
                 setLiveGameDetails(undefined);
               }}
             >
@@ -817,8 +904,16 @@ export default function PresenterPage({
             <FloorButton
               variant="rectangular"
               className="font-semibold"
+              onClick={() => openProjector()}
+            >
+              Open Projector
+            </FloorButton>
+            <FloorButton
+              variant="rectangular"
+              className="font-semibold"
               onClick={() => {
                 triggerRestart();
+                clearSavedRoundState();
                 setLiveGameDetails(undefined);
                 setHasResumedLiveGame(false);
               }}
@@ -826,6 +921,10 @@ export default function PresenterPage({
               End Game
             </FloorButton>
           </div>
+          <p className="text-center text-white/70 text-sm">
+            The floor is shown in the projector window. If it was closed or
+            blocked as a pop-up, use Open Projector to bring it back.
+          </p>
         </div>
       </FloorPageLayout>
     );

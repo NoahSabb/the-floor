@@ -24,21 +24,60 @@ interface Round {
   defender: FloorData;
 }
 
+/** See the presenter: saved state is read after mount to keep hydration clean. */
+const READ_AFTER_MOUNT = { initializeWithValue: false } as const;
+
+/** The floor is four tiles wide until it would need more than nine rows. */
+const MIN_COLS = 4;
+const MAX_ROWS = 9;
+const columnsFor = (tileCount: number) =>
+  Math.max(MIN_COLS, Math.ceil(tileCount / MAX_ROWS));
+
+const isSamePiece = (a: FloorData | undefined, b: FloorData | undefined) =>
+  a != null && b != null && a.person === b.person && a.category === b.category;
+
 export function Projector() {
   const [mounted, setMounted] = useState(false);
 
   const [gameDetails, setGameDetails, removeGameDetails] = useLocalStorage<
     GameDetails | undefined
-  >("the-floor-data", undefined);
+  >("the-floor-data", undefined, READ_AFTER_MOUNT);
 
-  const [selectedFloorPiece, setSelectedFloorPiece] = useLocalStorage<
+  const [savedSelectedFloorPiece, setSelectedFloorPiece] = useLocalStorage<
     FloorData | undefined
-  >("the-floor-selected-floor-piece", undefined);
+  >("the-floor-selected-floor-piece", undefined, READ_AFTER_MOUNT);
 
-  const [round, setRound] = useLocalStorage<Round | undefined>(
+  const [savedRound, setRound] = useLocalStorage<Round | undefined>(
     "the-floor-round",
-    undefined
+    undefined,
+    READ_AFTER_MOUNT
   );
+
+  // Saved state can outlive the game it belonged to (the projector was closed
+  // when the game ended, say). A selection or round naming a tile that is not
+  // on this floor is ignored: a stale selection made every tile unclickable,
+  // and a stale round opened the new game on the old game's duel.
+  const selectedFloorPiece = useMemo(
+    () =>
+      gameDetails?.data?.some((piece) =>
+        isSamePiece(piece, savedSelectedFloorPiece)
+      )
+        ? savedSelectedFloorPiece
+        : undefined,
+    [gameDetails, savedSelectedFloorPiece]
+  );
+
+  const round = useMemo(() => {
+    if (!savedRound) return undefined;
+    const pieces = gameDetails?.data ?? [];
+    const onFloor = (who: FloorData) =>
+      pieces.some((piece) => isSamePiece(piece, who));
+    return onFloor(savedRound.challenger) && onFloor(savedRound.defender)
+      ? savedRound
+      : undefined;
+  }, [gameDetails, savedRound]);
+
+  const cols = columnsFor(gameDetails?.data?.length ?? 0);
 
   const inPlay = useMemo(
     () => [
@@ -77,15 +116,19 @@ export function Projector() {
       clearTimeout(randomizeTimeoutRef.current);
     }
 
+    const allPieces = gameDetails?.data ?? [];
+    const notYetPlayed = allPieces.filter((piece) => !piece.hasPlayed);
+    // Players who haven't had a duel go first; once everyone has, the
+    // randomizer picks from the whole floor, as on the show.
     const unrandomizedPieces =
-      gameDetails?.data?.filter((piece) => !piece.hasPlayed) ?? [];
+      notYetPlayed.length > 0 ? notYetPlayed : allPieces;
 
     if (unrandomizedPieces.length === 0) {
       setIsRandomizing(false);
       return;
     }
 
-    // Start interval that picks a random piece every second
+    // Start interval that picks a random piece four times a second
     randomizeIntervalRef.current = setInterval(() => {
       const randomFloorPiece =
         unrandomizedPieces[
@@ -97,8 +140,8 @@ export function Projector() {
       }
     }, 250);
 
-    // Random duration between 4 and 6 seconds
-    const randomDuration = 2000 + Math.random() * 2000; // 4000-6000ms
+    // Random duration between 2 and 4 seconds
+    const randomDuration = 2000 + Math.random() * 2000;
 
     // After random duration, stop the interval and mark the final piece as randomized
     randomizeTimeoutRef.current = setTimeout(() => {
@@ -139,7 +182,7 @@ export function Projector() {
           onRestart();
           break;
         default:
-          console.warn("Unknown message type", event.data.type);
+          // Round-level messages are handled by the round itself.
           break;
       }
     });
@@ -155,7 +198,7 @@ export function Projector() {
 
       channel.close();
     };
-  }, [onRestart, onRandomize]);
+  }, [onRestart, onRandomize, setSelectedFloorPiece]);
 
   const highlightedFloorPieceCategories = useMemo(() => {
     const allSelectedFloorPieces =
@@ -177,14 +220,15 @@ export function Projector() {
         getHighlightedFloorPieceCategories(
           index,
           selectedFloorPiece?.person ?? "",
-          gameDetails?.data ?? []
+          gameDetails?.data ?? [],
+          cols
         )
       )
       // Filter out selected piece if it's in the highlighted categories
       .filter((category) => category !== selectedFloorPiece?.category);
 
     return highlightedFloorPieceCategories;
-  }, [selectedFloorPiece, gameDetails]);
+  }, [selectedFloorPiece, gameDetails, cols]);
 
   const onSelectOrMerge = (
     winner: FloorData,
@@ -264,6 +308,16 @@ export function Projector() {
     }
   }, [whoIsRemaining]);
 
+  // Saved state is only known after mount; until then render the same empty
+  // floor the server did, rather than "Game not found".
+  if (!mounted) {
+    return (
+      <FloorPageLayout>
+        <div className="grid grid-cols-4 grid-rows-10 h-full p-20 w-full" />
+      </FloorPageLayout>
+    );
+  }
+
   if (!gameDetails) {
     return (
       <FloorPageLayout>
@@ -278,15 +332,6 @@ export function Projector() {
             Go Back
           </FloorButton>
         </div>
-      </FloorPageLayout>
-    );
-  }
-
-  // Don't render until after hydration to avoid mismatch
-  if (!mounted) {
-    return (
-      <FloorPageLayout>
-        <div className="grid grid-cols-4 grid-rows-10 h-full p-20 w-full" />
       </FloorPageLayout>
     );
   }
@@ -314,7 +359,10 @@ export function Projector() {
 
   return (
     <FloorPageLayout>
-      <div className="grid grid-cols-4 grid-rows-9 h-full p-20 w-full">
+      <div
+        className="grid h-full p-20 w-full"
+        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+      >
         {gameDetails?.data?.map((floorPiece: FloorData, index: number) => {
           const isSameCategoryAndPerson =
             selectedFloorPiece?.category === floorPiece.category &&
@@ -394,11 +442,11 @@ function FloorPiece({
 const getHighlightedFloorPieceCategories = (
   selectedIndex: number,
   selectedPerson: string,
-  floorPieces: FloorData[]
+  floorPieces: FloorData[],
+  COLS: number
 ): string[] => {
   if (selectedIndex === -1) return [];
 
-  const COLS = 4;
   const adjacentIndices: number[] = [];
 
   // Above

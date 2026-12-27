@@ -92,6 +92,9 @@ export default function Round({
     REVEAL_STATE.NOT_STARTED
   );
 
+  // Bumped when the presenter asks where the round is, to re-send the state.
+  const [syncRequests, setSyncRequests] = useState(0);
+
   const revealExampleNameRef = useRef(revealExampleName);
   const selectedExampleIndexRef = useRef(selectedExampleIndex);
 
@@ -159,6 +162,14 @@ export default function Round({
       // made a few examples ago would set the round back to that example,
       // showing the wrong picture for a frame.
       const current = selectedExampleIndexRef.current;
+
+      // The clock may have run out while we waited (a pass with under three
+      // seconds left). The round is over: moving on would un-finish it and
+      // put the next picture up.
+      if (revealExampleNameRef.current === REVEAL_STATE.FINISHED) {
+        return;
+      }
+
       if (examples.length - 1 === current) {
         setRevealExampleName(REVEAL_STATE.FINISHED);
         return;
@@ -281,8 +292,12 @@ export default function Round({
         case PROJECTOR_MESSAGE_TYPE.REVEAL_ROUND:
           handlers.current.onReveal();
           break;
+        case PROJECTOR_MESSAGE_TYPE.SYNC_ROUND:
+          setSyncRequests((count) => count + 1);
+          break;
         default:
-          console.warn("Unknown message type", event.data.type);
+          // Floor-level messages (randomizer, restart...) are handled by the
+          // projector page, not the round.
           break;
       }
     };
@@ -319,6 +334,7 @@ export default function Round({
     revealExampleName,
     challenger,
     defender,
+    syncRequests,
   ]);
 
   const isFinished = revealExampleName === REVEAL_STATE.FINISHED;

@@ -211,7 +211,13 @@ export const listSelectableCategories = (
   community: Readonly<Record<string, CommunityCategory>> = {}
 ): Array<{ id: CategoryId; name: string; source: CategorySource }> => {
   const curated = (Object.keys(CATEGORY_METADATA) as Category[])
-    .map((id) => ({ id: id as CategoryId, name: id, source: "curated" as const }))
+    // Listed under the display name -- the same one the floor tiles show --
+    // so a category never appears under two different names.
+    .map((id) => ({
+      id: id as CategoryId,
+      name: CATEGORY_METADATA[id].name,
+      source: "curated" as const,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const contributed = Object.values(community)
