@@ -22,8 +22,8 @@ This is the part that isn't obvious. The game runs as **two pages at once**:
 
 | Page | Who looks at it | What it does |
 | --- | --- | --- |
-| `/presenter` | you, the host | game setup, the randomizer, starting rounds, pass / correct, the answers |
-| `/projector` | everyone else | the big dramatic screen — the floor grid (click tiles here to pick who challenges who), images, timers, the countdown |
+| `/presenter` | you, the host | every control: game setup, the floor grid (click a player, then a neighbour, to pick who challenges who), the randomizer, starting rounds, pass / correct, the answers |
+| `/projector` | everyone else | the big dramatic screen — the floor, images, timers, the countdown. It follows the host screen and never needs to be clicked |
 
 They stay in sync over `BroadcastChannel`, which means **both windows must be
 in the same browser on the same machine.** Open two windows and drag the

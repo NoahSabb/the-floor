@@ -10,6 +10,12 @@ import {
 } from "../categories/registry";
 import { useCommunityCategories } from "../categories/useCommunityCategories";
 import { REVEAL_STATE, RoundDisplay } from "../projector/round";
+import {
+  challengeableCategories,
+  columnsFor,
+  isSamePiece,
+  pieceOnFloor,
+} from "../floor/floor";
 import FloorButton from "../components/FloorButton";
 import FloorPageLayout from "../components/FloorPageLayout";
 import { useLocalStorage } from "usehooks-ts";
@@ -68,16 +74,17 @@ export default function PresenterPage({
   // The projector owns these two, but the presenter has to be able to clear
   // them itself: if the projector window is closed when a game ends, nobody is
   // listening for RESTART and the next game would open on the old round.
-  const [, setSavedRound] = useLocalStorage<unknown>(
-    "the-floor-round",
-    undefined,
-    READ_AFTER_MOUNT
-  );
-  const [, setSavedSelectedPiece] = useLocalStorage<unknown>(
-    "the-floor-selected-floor-piece",
-    undefined,
-    READ_AFTER_MOUNT
-  );
+  //
+  // They are also how the host runs the floor from this screen: picking the
+  // challenger and who they challenge writes the same saved state the
+  // projector reads, so the projector follows along without being touched.
+  const [, setSavedRound] = useLocalStorage<
+    | { category: CategoryId; challenger: FloorData; defender: FloorData }
+    | undefined
+  >("the-floor-round", undefined, READ_AFTER_MOUNT);
+  const [savedSelectedPiece, setSavedSelectedPiece] = useLocalStorage<
+    FloorData | undefined
+  >("the-floor-selected-floor-piece", undefined, READ_AFTER_MOUNT);
   const [hasResumedLiveGame, setHasResumedLiveGame] = useState(false);
 
   // Game setup state
@@ -876,6 +883,29 @@ export default function PresenterPage({
   }
 
   if (liveGameDetails) {
+    const pieces = liveGameDetails.data ?? [];
+    const cols = columnsFor(pieces.length);
+    const selectedPiece = pieceOnFloor(pieces, savedSelectedPiece);
+    const challengeable = challengeableCategories(pieces, selectedPiece, cols);
+    const remaining = new Set(pieces.map((piece) => piece.person));
+    const winner = remaining.size === 1 ? [...remaining][0] : undefined;
+
+    // Same two-step pick the projector's own tiles do: the first click chooses
+    // the challenger, a click on one of their neighbours starts the duel.
+    const onPickPiece = (piece: FloorData) => {
+      if (!selectedPiece) {
+        setSavedSelectedPiece(piece);
+        return;
+      }
+      if (!challengeable.includes(piece.category)) return;
+
+      setSavedRound({
+        category: piece.category,
+        challenger: selectedPiece,
+        defender: piece,
+      });
+    };
+
     return (
       <FloorPageLayout>
         <div className="p-8 md:p-20 flex flex-col gap-6">
@@ -891,13 +921,20 @@ export default function PresenterPage({
               variant="rectangular"
               className="font-semibold"
               onClick={() => triggerRandomizer()}
+              disabled={winner !== undefined}
             >
               Randomizer
             </FloorButton>
             <FloorButton
               variant="rectangular"
               className="font-semibold"
-              onClick={() => triggerGoBackToFloor()}
+              onClick={() => {
+                // Written here as well as sent, so it works even when the
+                // projector window is closed.
+                setSavedSelectedPiece(undefined);
+                triggerGoBackToFloor();
+              }}
+              disabled={!selectedPiece}
             >
               Go Back to Floor
             </FloorButton>
@@ -921,9 +958,64 @@ export default function PresenterPage({
               End Game
             </FloorButton>
           </div>
+
+          <p className="text-center text-xl font-semibold text-white">
+            {winner !== undefined ? (
+              <>
+                <span style={{ color: "#ffd700" }}>{winner}</span> wins the
+                floor!
+              </>
+            ) : selectedPiece ? (
+              <>
+                <span style={{ color: "#ffd700" }}>{selectedPiece.person}</span>{" "}
+                is up. Click a highlighted player to start the duel, or Go Back
+                to Floor to pick someone else.
+              </>
+            ) : (
+              "Click a player to make them the challenger, or use the Randomizer."
+            )}
+          </p>
+
+          {winner === undefined && (
+            <div
+              className="grid w-full"
+              style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+            >
+              {pieces.map((piece, index) => {
+                const isSelected = isSamePiece(piece, selectedPiece);
+                const isChallengeable = challengeable.includes(piece.category);
+                const canClick = !selectedPiece || isChallengeable;
+
+                return (
+                  <button
+                    key={`${piece.category}-${index}`}
+                    type="button"
+                    onClick={() => onPickPiece(piece)}
+                    disabled={!canClick}
+                    className={`flex flex-col items-center justify-center border font-bold min-h-20 p-2 text-center ${
+                      isSelected
+                        ? "bg-blue-100 text-black border-white"
+                        : isChallengeable
+                          ? "bg-blue-400 text-white border-2 border-yellow-500 cursor-pointer"
+                          : selectedPiece
+                            ? "text-white/40 border-white/40 cursor-not-allowed"
+                            : "text-white border-white cursor-pointer hover:bg-blue-900"
+                    }`}
+                  >
+                    <span>{piece.person}</span>
+                    <span className="text-sm font-semibold opacity-80">
+                      {categoryDisplayName(piece.category, communityCategories)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <p className="text-center text-white/70 text-sm">
-            The floor is shown in the projector window. If it was closed or
-            blocked as a pop-up, use Open Projector to bring it back.
+            Everything is controlled from this screen; the projector window
+            just follows along. If it was closed or blocked as a pop-up, use
+            Open Projector to bring it back.
           </p>
         </div>
       </FloorPageLayout>

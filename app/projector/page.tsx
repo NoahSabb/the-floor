@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { CategoryId, FLOOR_DATA, FloorData, GameDetails } from "../data";
+import { CategoryId, FloorData, GameDetails } from "../data";
+import {
+  challengeableCategories,
+  columnsFor,
+  isSamePiece,
+  pieceOnFloor,
+} from "../floor/floor";
 import { categoryDisplayName } from "../categories/registry";
 import { useCommunityCategories } from "../categories/useCommunityCategories";
 import classNames from "classnames";
@@ -26,15 +32,6 @@ interface Round {
 
 /** See the presenter: saved state is read after mount to keep hydration clean. */
 const READ_AFTER_MOUNT = { initializeWithValue: false } as const;
-
-/** The floor is four tiles wide until it would need more than nine rows. */
-const MIN_COLS = 4;
-const MAX_ROWS = 9;
-const columnsFor = (tileCount: number) =>
-  Math.max(MIN_COLS, Math.ceil(tileCount / MAX_ROWS));
-
-const isSamePiece = (a: FloorData | undefined, b: FloorData | undefined) =>
-  a != null && b != null && a.person === b.person && a.category === b.category;
 
 export function Projector() {
   const [mounted, setMounted] = useState(false);
@@ -58,12 +55,7 @@ export function Projector() {
   // on this floor is ignored: a stale selection made every tile unclickable,
   // and a stale round opened the new game on the old game's duel.
   const selectedFloorPiece = useMemo(
-    () =>
-      gameDetails?.data?.some((piece) =>
-        isSamePiece(piece, savedSelectedFloorPiece)
-      )
-        ? savedSelectedFloorPiece
-        : undefined,
+    () => pieceOnFloor(gameDetails?.data ?? [], savedSelectedFloorPiece),
     [gameDetails, savedSelectedFloorPiece]
   );
 
@@ -200,35 +192,11 @@ export function Projector() {
     };
   }, [onRestart, onRandomize, setSelectedFloorPiece]);
 
-  const highlightedFloorPieceCategories = useMemo(() => {
-    const allSelectedFloorPieces =
-      gameDetails?.data
-        ?.map((piece: FloorData, index: number) => {
-          const isSameCategory =
-            piece.category === selectedFloorPiece?.category;
-          const isSamePerson = piece.person === selectedFloorPiece?.person;
-          const isValid = isSameCategory && isSamePerson;
-
-          return isValid ? index : null;
-        })
-        .filter((index) => index != null) ?? [];
-
-    if (allSelectedFloorPieces.length === 0) return [];
-
-    const highlightedFloorPieceCategories = allSelectedFloorPieces
-      .flatMap((index) =>
-        getHighlightedFloorPieceCategories(
-          index,
-          selectedFloorPiece?.person ?? "",
-          gameDetails?.data ?? [],
-          cols
-        )
-      )
-      // Filter out selected piece if it's in the highlighted categories
-      .filter((category) => category !== selectedFloorPiece?.category);
-
-    return highlightedFloorPieceCategories;
-  }, [selectedFloorPiece, gameDetails, cols]);
+  const highlightedFloorPieceCategories = useMemo(
+    () =>
+      challengeableCategories(gameDetails?.data ?? [], selectedFloorPiece, cols),
+    [selectedFloorPiece, gameDetails, cols]
+  );
 
   const onSelectOrMerge = (
     winner: FloorData,
@@ -438,42 +406,6 @@ function FloorPiece({
     </button>
   );
 }
-
-const getHighlightedFloorPieceCategories = (
-  selectedIndex: number,
-  selectedPerson: string,
-  floorPieces: FloorData[],
-  COLS: number
-): string[] => {
-  if (selectedIndex === -1) return [];
-
-  const adjacentIndices: number[] = [];
-
-  // Above
-  if (selectedIndex >= COLS) {
-    adjacentIndices.push(selectedIndex - COLS);
-  }
-
-  // Below
-  if (selectedIndex < floorPieces.length - COLS) {
-    adjacentIndices.push(selectedIndex + COLS);
-  }
-
-  // Left (check we're not on the left edge)
-  if (selectedIndex % COLS !== 0) {
-    adjacentIndices.push(selectedIndex - 1);
-  }
-
-  // Right (check we're not on the right edge)
-  if (selectedIndex % COLS !== COLS - 1) {
-    adjacentIndices.push(selectedIndex + 1);
-  }
-
-  return adjacentIndices
-    .filter((index) => floorPieces[index]?.person !== selectedPerson)
-    .map((index) => floorPieces[index])
-    .map((piece) => piece?.category);
-};
 
 export default function ProjectorPage({ params }: { params: Promise<any> }) {
   return (
